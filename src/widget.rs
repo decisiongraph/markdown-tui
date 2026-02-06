@@ -1,212 +1,205 @@
-//! Ratatui widget for rendering math expressions
+//! Stateless ratatui widget for rendering markdown
 
-use crate::{MathRenderer, RenderError};
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
-    style::{Color, Style},
+    style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Paragraph, Widget, Wrap},
+    widgets::{Block, Paragraph, Widget},
 };
 
-/// A ratatui widget for rendering LaTeX math expressions
+use crate::options::RenderOptions;
+use crate::parser::parse_markdown;
+use crate::types::{RenderedBlock, RenderedDocument};
+
+/// A ratatui widget that renders markdown content
 #[derive(Clone)]
-pub struct MathWidget<'a> {
-    latex: &'a str,
+pub struct MarkdownWidget<'a> {
+    source: &'a str,
     style: Style,
     block: Option<Block<'a>>,
-    use_unicode_scripts: bool,
-    wrap: bool,
+    options: RenderOptions,
 }
 
-impl<'a> MathWidget<'a> {
-    /// Create a new MathWidget from a LaTeX expression
-    pub fn new(latex: &'a str) -> Self {
+impl<'a> MarkdownWidget<'a> {
+    pub fn new(source: &'a str) -> Self {
         Self {
-            latex,
+            source,
             style: Style::default(),
             block: None,
-            use_unicode_scripts: true,
-            wrap: false,
+            options: RenderOptions::default(),
         }
     }
 
-    /// Set the style for the rendered math
     pub fn style(mut self, style: Style) -> Self {
         self.style = style;
         self
     }
 
-    /// Set the foreground color
-    pub fn fg(mut self, color: Color) -> Self {
-        self.style = self.style.fg(color);
-        self
-    }
-
-    /// Set the background color
-    pub fn bg(mut self, color: Color) -> Self {
-        self.style = self.style.bg(color);
-        self
-    }
-
-    /// Wrap the widget in a block
     pub fn block(mut self, block: Block<'a>) -> Self {
         self.block = Some(block);
         self
     }
 
-    /// Enable or disable Unicode superscript/subscript characters
-    pub fn use_unicode_scripts(mut self, use_unicode: bool) -> Self {
-        self.use_unicode_scripts = use_unicode;
+    pub fn width(mut self, width: usize) -> Self {
+        self.options.width = width;
         self
     }
 
-    /// Enable or disable text wrapping
-    pub fn wrap(mut self, wrap: bool) -> Self {
-        self.wrap = wrap;
+    pub fn options(mut self, options: RenderOptions) -> Self {
+        self.options = options;
         self
-    }
-
-    /// Render the LaTeX to a string (useful for debugging)
-    pub fn render_to_string(&self) -> Result<String, RenderError> {
-        let renderer = MathRenderer::new().use_unicode_scripts(self.use_unicode_scripts);
-        renderer.render_latex(self.latex)
     }
 }
 
-impl Widget for MathWidget<'_> {
+impl Widget for MarkdownWidget<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        let renderer = MathRenderer::new().use_unicode_scripts(self.use_unicode_scripts);
+        let mut opts = self.options.clone();
+        // Use area width if not explicitly set
+        if opts.width == 80 {
+            opts.width = area.width as usize;
+        }
 
-        let rendered = match renderer.render_latex(self.latex) {
-            Ok(s) => s,
-            Err(e) => format!("Error: {}", e),
-        };
+        let doc = parse_markdown(self.source, &opts);
+        let ratatui_lines = doc_to_ratatui_lines(&doc, &self.style);
 
-        let lines: Vec<Line> = rendered
-            .lines()
-            .map(|line| Line::from(Span::styled(line.to_string(), self.style)))
-            .collect();
-
-        let mut paragraph = Paragraph::new(lines);
+        let mut paragraph = Paragraph::new(ratatui_lines);
 
         if let Some(block) = self.block {
             paragraph = paragraph.block(block);
-        }
-
-        if self.wrap {
-            paragraph = paragraph.wrap(Wrap { trim: false });
         }
 
         paragraph.render(area, buf);
     }
 }
 
-/// A stateful version of MathWidget that caches the rendered output
-pub struct MathWidgetState {
-    rendered: Option<String>,
-    error: Option<String>,
-}
+/// Convert a RenderedDocument to ratatui Lines
+pub fn doc_to_ratatui_lines<'a>(doc: &RenderedDocument, base_style: &Style) -> Vec<Line<'a>> {
+    let mut lines = Vec::new();
 
-impl MathWidgetState {
-    pub fn new() -> Self {
-        Self {
-            rendered: None,
-            error: None,
-        }
+    for block in &doc.blocks {
+        block_to_ratatui_lines(block, base_style, &mut lines);
+        // Add blank line between blocks
+        lines.push(Line::from(""));
     }
 
-    /// Pre-render the math expression (call this when latex changes)
-    pub fn update(&mut self, latex: &str, use_unicode_scripts: bool) {
-        let renderer = MathRenderer::new().use_unicode_scripts(use_unicode_scripts);
-        match renderer.render_latex(latex) {
-            Ok(s) => {
-                self.rendered = Some(s);
-                self.error = None;
+    // Footnotes
+    if !doc.footnotes.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            "───",
+            Style::default().fg(Color::DarkGray),
+        )));
+        for (name, blocks) in &doc.footnotes {
+            let mut spans = vec![Span::styled(
+                format!("[^{}]: ", name),
+                Style::default().fg(Color::Blue),
+            )];
+            // Simple: just render first block inline
+            if let Some(RenderedBlock::Lines(ref blines)) = blocks.first() {
+                if let Some(first_line) = blines.first() {
+                    for seg in &first_line.segments {
+                        spans.push(segment_to_span(seg, base_style));
+                    }
+                }
             }
-            Err(e) => {
-                self.rendered = None;
-                self.error = Some(e.to_string());
+            lines.push(Line::from(spans));
+        }
+    }
+
+    // Remove trailing empty lines
+    while lines.last().is_some_and(|l| l.spans.is_empty()) {
+        lines.pop();
+    }
+
+    lines
+}
+
+fn block_to_ratatui_lines<'a>(
+    block: &RenderedBlock,
+    base_style: &Style,
+    lines: &mut Vec<Line<'a>>,
+) {
+    match block {
+        RenderedBlock::Lines(styled_lines) => {
+            for styled_line in styled_lines {
+                let mut spans: Vec<Span> = Vec::new();
+
+                // Add indent
+                if styled_line.indent > 0 {
+                    spans.push(Span::raw(" ".repeat(styled_line.indent)));
+                }
+
+                for seg in &styled_line.segments {
+                    spans.push(segment_to_span(seg, base_style));
+                }
+
+                lines.push(Line::from(spans));
             }
         }
-    }
+        RenderedBlock::Grid { lines: grid_lines } => {
+            for grid_line in grid_lines {
+                lines.push(Line::from(Span::styled(
+                    grid_line.clone(),
+                    *base_style,
+                )));
+            }
+        }
+        RenderedBlock::Collapsible {
+            summary,
+            body,
+            expanded,
+        } => {
+            // Render disclosure triangle and summary
+            let icon = if *expanded { "▼" } else { "▶" };
+            let mut spans = vec![Span::styled(
+                format!("{} ", icon),
+                Style::default().add_modifier(Modifier::BOLD),
+            )];
+            for seg in summary {
+                spans.push(segment_to_span(seg, base_style));
+            }
+            lines.push(Line::from(spans));
 
-    /// Get the rendered string
-    pub fn rendered(&self) -> Option<&str> {
-        self.rendered.as_deref()
-    }
-
-    /// Get the error if any
-    pub fn error(&self) -> Option<&str> {
-        self.error.as_deref()
-    }
-}
-
-impl Default for MathWidgetState {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Stateful math widget that uses cached rendering
-pub struct StatefulMathWidget<'a> {
-    style: Style,
-    block: Option<Block<'a>>,
-    wrap: bool,
-}
-
-impl<'a> StatefulMathWidget<'a> {
-    pub fn new() -> Self {
-        Self {
-            style: Style::default(),
-            block: None,
-            wrap: false,
+            if *expanded {
+                for block in body {
+                    block_to_ratatui_lines(block, base_style, lines);
+                }
+            }
+        }
+        RenderedBlock::Image { alt, url: _ } => {
+            lines.push(Line::from(Span::styled(
+                format!("[Image: {}]", alt),
+                Style::default().fg(Color::Blue),
+            )));
+        }
+        RenderedBlock::Blank => {
+            lines.push(Line::from(""));
         }
     }
-
-    pub fn style(mut self, style: Style) -> Self {
-        self.style = style;
-        self
-    }
-
-    pub fn block(mut self, block: Block<'a>) -> Self {
-        self.block = Some(block);
-        self
-    }
-
-    pub fn wrap(mut self, wrap: bool) -> Self {
-        self.wrap = wrap;
-        self
-    }
-
-    pub fn render(self, area: Rect, buf: &mut Buffer, state: &MathWidgetState) {
-        let text = state
-            .rendered
-            .as_deref()
-            .or(state.error.as_deref())
-            .unwrap_or("");
-
-        let lines: Vec<Line> = text
-            .lines()
-            .map(|line| Line::from(Span::styled(line.to_string(), self.style)))
-            .collect();
-
-        let mut paragraph = Paragraph::new(lines);
-
-        if let Some(block) = self.block {
-            paragraph = paragraph.block(block);
-        }
-
-        if self.wrap {
-            paragraph = paragraph.wrap(Wrap { trim: false });
-        }
-
-        paragraph.render(area, buf);
-    }
 }
 
-impl Default for StatefulMathWidget<'_> {
-    fn default() -> Self {
-        Self::new()
+fn segment_to_span<'a>(seg: &crate::types::StyledSegment, base_style: &Style) -> Span<'a> {
+    let mut style = *base_style;
+
+    if seg.style.bold {
+        style = style.add_modifier(Modifier::BOLD);
     }
+    if seg.style.italic {
+        style = style.add_modifier(Modifier::ITALIC);
+    }
+    if seg.style.underline {
+        style = style.add_modifier(Modifier::UNDERLINED);
+    }
+    if seg.style.strikethrough {
+        style = style.add_modifier(Modifier::CROSSED_OUT);
+    }
+    if let Some(fg) = seg.style.fg {
+        style = style.fg(fg);
+    }
+    if let Some(bg) = seg.style.bg {
+        style = style.bg(bg);
+    }
+
+    Span::styled(seg.text.clone(), style)
 }

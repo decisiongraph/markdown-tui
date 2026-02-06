@@ -3,7 +3,7 @@
 //! Uses Braille characters for smooth lines (fraction bars, sqrt) while
 //! rendering text normally for better readability.
 
-use crate::{MathBox, MathRenderer};
+use crate::math::{MathBox, MathRenderer};
 use ratatui::{
     buffer::Buffer,
     layout::Rect,

@@ -1,7 +1,7 @@
 //! MathML to Unicode terminal renderer
 
-use crate::mathbox::MathBox;
-use crate::unicode_maps::{get_greek, get_symbol, to_subscript, to_superscript, BRACKETS};
+use crate::math::mathbox::MathBox;
+use crate::math::unicode_maps::{get_greek, get_symbol, to_subscript, to_superscript, BRACKETS};
 use latex2mathml::{latex_to_mathml, DisplayStyle};
 use roxmltree::{Document, Node};
 use std::fmt;
@@ -130,7 +130,7 @@ impl MathRenderer {
             }
             "semantics" => {
                 // Process first child only
-                if let Some(child) = node.children().filter(|n| n.is_element()).next() {
+                if let Some(child) = node.children().find(|n| n.is_element()) {
                     self.process_element(&child)
                 } else {
                     Ok(MathBox::empty(0, 1, 0))
@@ -228,8 +228,7 @@ impl MathRenderer {
             }
             _ => {
                 // Check if it's a LaTeX command
-                if text.starts_with('\\') {
-                    let cmd = &text[1..];
+                if let Some(cmd) = text.strip_prefix('\\') {
                     if let Some(sym) = get_symbol(cmd) {
                         sym.to_string()
                     } else if let Some(greek) = get_greek(cmd) {
@@ -267,7 +266,7 @@ impl MathRenderer {
         if self.use_unicode_scripts && base.height == 1 && sup.height == 1 {
             let sup_text = sup.to_string();
             if let Some(unicode_sup) = to_superscript(sup_text.trim()) {
-                let combined = format!("{}{}", base.to_string(), unicode_sup);
+                let combined = format!("{}{}", base, unicode_sup);
                 return Ok(MathBox::from_text(&combined));
             }
         }
@@ -305,7 +304,7 @@ impl MathRenderer {
         if self.use_unicode_scripts && base.height == 1 && sub.height == 1 {
             let sub_text = sub.to_string();
             if let Some(unicode_sub) = to_subscript(sub_text.trim()) {
-                let combined = format!("{}{}", base.to_string(), unicode_sub);
+                let combined = format!("{}{}", base, unicode_sub);
                 return Ok(MathBox::from_text(&combined));
             }
         }
@@ -354,7 +353,7 @@ impl MathRenderer {
             if let (Some(unicode_sub), Some(unicode_sup)) =
                 (to_subscript(sub_text.trim()), to_superscript(sup_text.trim()))
             {
-                let combined = format!("{}{}{}", base.to_string(), unicode_sub, unicode_sup);
+                let combined = format!("{}{}{}", base, unicode_sub, unicode_sup);
                 return Ok(MathBox::from_text(&combined));
             }
         }
@@ -466,7 +465,7 @@ impl MathRenderer {
         // Try Unicode superscript for index
         let index_text = index.to_string();
         if let Some(unicode_idx) = to_superscript(index_text.trim()) {
-            let text = format!("{}√{}", unicode_idx, inner.to_string());
+            let text = format!("{}√{}", unicode_idx, inner);
             return Ok(MathBox::from_text(&text));
         }
 
@@ -661,7 +660,7 @@ impl MathRenderer {
 
         if inner.height <= 1 {
             // Simple case
-            let text = format!("{}{}{}", open, inner.to_string(), close);
+            let text = format!("{}{}{}", open, inner, close);
             return Ok(MathBox::from_text(&text));
         }
 

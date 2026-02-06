@@ -203,18 +203,21 @@ impl MathBox {
         }
     }
 
-    /// Convert to string representation
-    pub fn to_string(&self) -> String {
-        self.content
-            .iter()
-            .map(|row| row.join("").trim_end().to_string())
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-
     /// Get lines as vector of strings
     pub fn to_lines(&self) -> Vec<String> {
         self.content.iter().map(|row| row.join("")).collect()
+    }
+}
+
+impl std::fmt::Display for MathBox {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let s = self
+            .content
+            .iter()
+            .map(|row| row.join("").trim_end().to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        f.write_str(&s)
     }
 }
 

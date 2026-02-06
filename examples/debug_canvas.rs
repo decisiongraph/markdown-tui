@@ -1,6 +1,6 @@
 //! Debug canvas coordinate extraction
 
-use tui_math::MathRenderer;
+use markdown_tui::MathRenderer;
 
 fn main() {
     let renderer = MathRenderer::new();

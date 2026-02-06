@@ -1,6 +1,6 @@
 //! Simple example showing LaTeX to terminal Unicode rendering
 
-use tui_math::render_latex;
+use markdown_tui::render_latex;
 
 fn main() {
     let examples = [

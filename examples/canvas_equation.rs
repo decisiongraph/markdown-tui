@@ -6,7 +6,7 @@ use ratatui::{
     widgets::{Block, Borders},
     Terminal,
 };
-use tui_math::CanvasMathWidget;
+use markdown_tui::CanvasMathWidget;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
